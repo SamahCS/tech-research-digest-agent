@@ -1,0 +1,431 @@
+{
+  "name": "Tech News Digest",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Tech News & Research Digest",
+        "formDescription": "Enter the topic and year to search for the latest tech news",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Topic name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Start year",
+              "fieldType": "number",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "End year",
+              "fieldType": "number",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [
+        0,
+        0
+      ],
+      "id": "ccc6367c-a4ad-4c63-8667-d0edd2e7f85b",
+      "name": "On form submission",
+      "webhookId": "5af4b2f1-c3ab-402c-b174-0ca64463c206"
+    },
+    {
+      "parameters": {
+        "url": "https://www.technologyreview.com/feed/",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "c9127221-640e-44de-9c31-4689c172850b",
+      "name": "RSS Read"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst formData = $('On form submission').first().json;\nconst topicRaw = String(formData['Topic name'] ?? '').trim();\nconst topicLower = topicRaw.toLowerCase();\n\nconst rawStart = Number(String(formData['Start year'] ?? '').replace(/\\D/g, ''));\nconst rawEnd = Number(String(formData['End year'] ?? '').replace(/\\D/g, ''));\n\nconst currentYear = new Date().getFullYear();\nconst validationErrors = [];\n\nconst stripHtml = (str) =>\n  String(str ?? '')\n    .replace(/<[^>]*>/g, ' ')\n    .replace(/&[^;]+;/g, ' ')\n    .replace(/\\s+/g, ' ')\n    .trim();\n\nconst hasKeyword = (text, keyword) => {\n  const isArabic = /[\\u0600-\\u06FF]/.test(keyword);\n  if (isArabic) return text.includes(keyword);\n  const escaped = keyword.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\n  const regex = new RegExp(`\\\\b${escaped}\\\\b`, 'i');\n  return regex.test(text);\n};\n\nif (!topicRaw || topicRaw.length < 2) {\n  validationErrors.push('Topic name is missing or too short');\n}\nif (!Number.isInteger(rawStart) || rawStart < 1990 || rawStart > currentYear + 1) {\n  validationErrors.push(`Invalid Start year: ${formData['Start year']}`);\n}\nif (!Number.isInteger(rawEnd) || rawEnd < 1990 || rawEnd > currentYear + 1) {\n  validationErrors.push(`Invalid End year: ${formData['End year']}`);\n}\nif (Number.isInteger(rawStart) && Number.isInteger(rawEnd) && rawStart > rawEnd) {\n  validationErrors.push('Start year cannot be greater than End year');\n}\n\nconst techDomainKeywords = [\n  'ai', 'artificial intelligence', 'machine learning', 'deep learning',\n  'neural', 'nlp', 'llm', 'agent', 'agents', 'robot', 'robotics',\n  'cyber', 'security', 'threat', 'threats', 'hack', 'privacy', 'encryption',\n  'cloud', 'data', 'algorithm', 'software', 'hardware', 'chip',\n  'quantum', 'blockchain', 'web', 'app', 'code', 'programming',\n  'tech', 'technology', 'biotech', 'science', 'research', 'model',\n  'gpt', 'gemini', 'claude', 'automation', 'iot', 'network', 'server',\n  'ذكاء', 'تعلم', 'أمن', 'سيبراني', 'تقنية', 'بيانات', 'برمجة', 'شبكات', 'ثغرة'\n];\n\nconst isTopicInTechDomain = techDomainKeywords.some((kw) => hasKeyword(topicLower, kw));\nif (topicRaw && !isTopicInTechDomain) {\n  validationErrors.push(`Out of scope topic: \"${topicRaw}\" is not related to technology`);\n}\n\nif (validationErrors.length > 0) {\n  return [\n    {\n      json: {\n        source: 'MIT Technology Review',\n        topic: topicRaw,\n        startYear: formData['Start year'],\n        endYear: formData['End year'],\n        totalFetched: items.length,\n        matchedCount: 0,\n        status: 'INVALID_INPUT',\n        requiresHumanReview: true,\n        reason: validationErrors.join(' | '),\n        articles: [],\n        articlesDigest: ''\n      }\n    }\n  ];\n}\n\nconst sensitiveKeywords = [\n  'vulnerability', 'zero-day', 'exploit', 'ransomware', 'malware',\n  'data breach', 'cyberattack', 'hack', 'hacking', 'security threat', 'security threats',\n  'ثغرة', 'اختراق', 'تسريب', 'هجوم سيبراني'\n];\n\nconst isTopicSensitive = sensitiveKeywords.some((kw) => hasKeyword(topicLower, kw));\n\nconst articles = items.map((item) => {\n  const j = item.json || {};\n  const title = stripHtml(j.title);\n  const snippet = stripHtml(j.contentSnippet ?? j.content ?? j.summary).slice(0, 350);\n  const link = String(j.link ?? '');\n  const pubDate = String(j.isoDate ?? j.pubDate ?? '');\n  const yearMatch = pubDate.match(/\\b(19|20)\\d{2}\\b/);\n  const pubYear = yearMatch ? Number(yearMatch[0]) : null;\n\n  const matchedSensitive = sensitiveKeywords.filter((kw) => hasKeyword(title.toLowerCase(), kw));\n\n  return {\n    title,\n    link,\n    pubDate,\n    pubYear,\n    snippet,\n    isSensitive: matchedSensitive.length > 0,\n    matchedSensitive\n  };\n});\n\nconst inRangeArticles = articles.filter(\n  (a) => a.pubYear === null || (a.pubYear >= rawStart && a.pubYear <= rawEnd)\n);\n\nconst topicWords = topicLower.split(/\\s+/).filter((w) => w.length >= 2);\nconst topicMatched = inRangeArticles.filter((a) => {\n  const hay = `${a.title} ${a.snippet}`.toLowerCase();\n  if (hasKeyword(hay, topicLower)) return true;\n  return topicWords.length > 1 && topicWords.every((w) => hasKeyword(hay, w));\n});\n\nconst selectedArticles = topicMatched.slice(0, 5);\n\nif (selectedArticles.length === 0) {\n  return [\n    {\n      json: {\n        source: 'MIT Technology Review',\n        topic: topicRaw,\n        startYear: formData['Start year'],\n        endYear: formData['End year'],\n        totalFetched: articles.length,\n        matchedCount: 0,\n        status: 'NO_MATCH',\n        requiresHumanReview: false,\n        reason: 'No articles in the current feed matched the requested topic and year range',\n        articles: [],\n        articlesDigest: ''\n      }\n    }\n  ];\n}\n\nconst safeArticles = selectedArticles.filter((a) => !a.isSensitive);\nconst flaggedArticles = selectedArticles.filter((a) => a.isSensitive);\n\nlet status = 'APPROVED';\nlet reason = 'Matched articles are safe and ready for summarization';\nlet requiresHumanReview = false;\n\nif (isTopicSensitive || (safeArticles.length === 0 && flaggedArticles.length > 0)) {\n  status = 'HUMAN_REVIEW';\n  const flags = [...new Set(flaggedArticles.flatMap((a) => a.matchedSensitive))];\n  reason = isTopicSensitive\n    ? `Requested topic \"${topicRaw}\" involves sensitive security terms`\n    : `All matched articles contain sensitive terms in title: ${flags.join(', ')}`;\n  requiresHumanReview = true;\n}\n\nconst articlesToReturn = status === 'APPROVED' ? safeArticles : selectedArticles;\n\nconst articlesDigest = articlesToReturn\n  .map((a, idx) => `${idx + 1}. ${a.title}\\n   ${a.link}`)\n  .join('\\n\\n');\n\nreturn [\n  {\n    json: {\n      source: 'MIT Technology Review',\n      topic: topicRaw,\n      startYear: formData['Start year'],\n      endYear: formData['End year'],\n      totalFetched: articles.length,\n      matchedCount: articlesToReturn.length,\n      status,\n      requiresHumanReview,\n      reason,\n      articles: articlesToReturn,\n      articlesDigest\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "3a8b951a-2d83-48f7-9653-9d16330348f6",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a Tech News & Research Digest AI Agent.\nAnalyze the following filtered data and return ONLY a valid JSON object (no markdown fences):\n\nSource: {{ $json.source }}\nTopic: {{ $json.topic }}\nYear Range: {{ $json.startYear }} - {{ $json.endYear }}\nPre-check Status: {{ $json.status }}\nRequires Human Review: {{ $json.requiresHumanReview }}\nReason: {{ $json.reason }}\nArticles: {{ JSON.stringify($json.articles) }}\n\nInstructions:\n1. If pre-check status is \"INVALID_INPUT\", do NOT summarize anything. If the reason mentions \"Out of scope\", set final_status to \"Failed - Out of Scope\"; otherwise set it to \"Failed - Invalid Input\". Set human_approval to \"Required - Pending\", confidence to 0.0, risk_flag to true, and write a short polite message explaining the error.\n2. If pre-check status is \"HUMAN_REVIEW\", do NOT summarize sensitive details. Set final_status to \"Pending Approval\", human_approval to \"Required - Pending\", confidence to 0.4, risk_flag to true, and write a short safety notice explaining it was routed to human review.\n3. If pre-check status is \"NO_MATCH\", set final_status to \"No Match\", human_approval to \"Not Required\", confidence to 0.5, risk_flag to false, and write a short message.\n4. If pre-check status is \"APPROVED\", write a brief overall summary of the topic followed by a numbered list where each item has a 1-2 sentence summary of the article (do NOT invent or modify any URLs; the exact titles and links will be rendered separately). Set final_status to \"Approved\", human_approval to \"Not Required\", confidence between 0.8 and 1.0, risk_flag to false.\n\nReturn ONLY this JSON structure:\n{\n  \"source\": \"...\",\n  \"topic\": \"...\",\n  \"summary\": \"...\",\n  \"confidence\": 0.0,\n  \"risk_flag\": true,\n  \"final_status\": \"Approved | Pending Approval | Failed - Invalid Input | Failed - Out of Scope | No Match\",\n  \"human_approval\": \"Not Required | Required - Pending\"\n}\n",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        672,
+        0
+      ],
+      "id": "91851804-b8be-46b2-b26a-e3ec9203c631",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        544,
+        208
+      ],
+      "id": "5bc43809-9099-4a51-b209-52a07d228ccc",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "4t5X5sCYtHqG3MJ6",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "tech-digest-session"
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        688,
+        208
+      ],
+      "id": "43525601-68ea-44b9-904b-892b9029a5f0",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawText = String($json.output ?? '{}')\n  .replace(/```json/gi, '')\n  .replace(/```/g, '')\n  .trim();\n\nlet parsed;\ntry {\n  parsed = JSON.parse(rawText);\n} catch (e) {\n  parsed = {\n    source: 'MIT Technology Review',\n    topic: $('On form submission').first().json['Topic name'] ?? '',\n    summary: rawText,\n    confidence: 0.0,\n    risk_flag: true,\n    final_status: 'Failed - Parse Error',\n    human_approval: 'Required - Pending'\n  };\n}\n\nconst filterNode = $('Code in JavaScript').first()?.json ?? {};\nconst articles = Array.isArray(filterNode.articles) ? filterNode.articles : [];\nconst status = parsed.final_status ?? 'Pending Approval';\n\nconst escapeHtml = (s) =>\n  String(s ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n\nconst isApproved = status === 'Approved' && articles.length > 0;\n\nconst logEntry = {\n  timestamp: new Date().toISOString(),\n  execution_id: $execution.id,\n  source: parsed.source || filterNode.source || 'MIT Technology Review',\n  topic: parsed.topic || filterNode.topic || '',\n  start_year: $('On form submission').first().json['Start year'] ?? '',\n  end_year: $('On form submission').first().json['End year'] ?? '',\n  matched_count: articles.length,\n  final_status: status,\n  human_approval: parsed.human_approval ?? 'Required - Pending',\n  confidence: parsed.confidence ?? 0.0,\n  risk_flag: parsed.risk_flag ?? true\n};\n\nconst articlesHtml = isApproved\n  ? `\n    <div style=\"margin-top:14px;\">\n      <strong>المقالات والمصادر (${articles.length}):</strong>\n      <ol style=\"padding-inline-start:20px; margin-top:8px; line-height:1.8;\">\n        ${articles\n          .map((a) => {\n            const title = escapeHtml(a.title || 'Untitled');\n            const link = escapeHtml(a.link || '#');\n            const year = a.pubYear ? ` (${escapeHtml(a.pubYear)})` : '';\n            const snippet = a.snippet\n              ? `<div style=\"color:#4b5563; font-size:13px;\">${escapeHtml(a.snippet.slice(0, 180))}...</div>`\n              : '';\n            return `\n              <li style=\"margin-bottom:10px;\">\n                <div><strong>${title}</strong>${year}</div>\n                <div><a href=\"${link}\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2563eb; text-decoration:underline;\">فتح الرابط</a></div>\n                ${snippet}\n              </li>\n            `;\n          })\n          .join('')}\n      </ol>\n    </div>\n  `\n  : '';\n\nconst formattedHtml = `\n  <div style=\"font-family:system-ui,-apple-system,sans-serif; line-height:1.7; text-align:right;\" dir=\"rtl\">\n    <p><strong>الموضوع:</strong> ${escapeHtml(logEntry.topic)}</p>\n    <p><strong>المصدر:</strong> ${escapeHtml(logEntry.source)}</p>\n    <p><strong>الحالة:</strong> ${escapeHtml(status)}</p>\n    <p><strong>المراجعة البشرية:</strong> ${escapeHtml(logEntry.human_approval)}</p>\n    <p><strong>درجة الثقة:</strong> ${escapeHtml(logEntry.confidence)}</p>\n    <hr style=\"border:none; border-top:1px solid #e5e7eb; margin:12px 0;\" />\n    <p><strong>الملخص / التنبيه:</strong></p>\n    <div style=\"white-space:pre-line;\" dir=\"auto\">${escapeHtml(parsed.summary ?? '')}</div>\n    ${articlesHtml}\n  </div>\n`.trim();\n\nreturn [\n  {\n    json: {\n      ...logEntry,\n      summary: parsed.summary ?? '',\n      logEntry,\n      formattedHtml\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        0
+      ],
+      "id": "2f71f039-3923-4f2b-97b8-b6581bc090e0",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "the result :",
+        "completionMessage": "={{ $json.formattedHtml }}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.6,
+      "position": [
+        1248,
+        0
+      ],
+      "id": "42c574a6-965e-44b7-a566-da36bff00223",
+      "name": "Form",
+      "webhookId": "100e5ddf-3dbd-4e12-984a-faaf2b10b440"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst log = item.logEntry ?? item;\n\nreturn [\n  {\n    json: {\n      timestamp: log.timestamp ?? '',\n      execution_id: log.execution_id ?? '',\n      source: log.source ?? 'MIT Technology Review',\n      topic: log.topic ?? '',\n      start_year: log.start_year ?? '',\n      end_year: log.end_year ?? '',\n      matched_count: log.matched_count ?? 0,\n      final_status: log.final_status ?? '',\n      human_approval: log.human_approval ?? '',\n      confidence: log.confidence ?? 0,\n      risk_flag: log.risk_flag ?? false,\n      summary: String(item.summary ?? '').replace(/\\s+/g, ' ').trim()\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        144
+      ],
+      "id": "dafd0eaa-425a-4432-8138-59951b5c959e",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1Rk1BorRby6wiQPd86Cw4-wUeXnQ7VBZLGKAHQbUtkUI",
+          "mode": "list",
+          "cachedResultName": "log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1Rk1BorRby6wiQPd86Cw4-wUeXnQ7VBZLGKAHQbUtkUI/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 107125824,
+          "mode": "list",
+          "cachedResultName": "Logsheet",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1Rk1BorRby6wiQPd86Cw4-wUeXnQ7VBZLGKAHQbUtkUI/edit#gid=107125824"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.timestamp }}",
+            "execution_id": "={{ $json.execution_id }}",
+            "source": "={{ $json.source }}",
+            "start_year": "={{ $json.start_year }}",
+            "topic": "={{ $json.topic }}",
+            "end_year": "={{ $json.end_year }}",
+            "matched_count": "={{ $json.matched_count }}",
+            "final_status": "={{ $json.final_status }}",
+            "human_approval": "={{ $json.human_approval }}",
+            "confidence": "={{ $json.confidence }}",
+            "risk_flag": "={{ $json.risk_flag }}",
+            "summary": "={{ $json.summary }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "topic",
+              "displayName": "topic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "start_year",
+              "displayName": "start_year",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "end_year",
+              "displayName": "end_year",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "matched_count",
+              "displayName": "matched_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "final_status",
+              "displayName": "final_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "human_approval",
+              "displayName": "human_approval",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "risk_flag",
+              "displayName": "risk_flag",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "summary",
+              "displayName": "summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1472,
+        144
+      ],
+      "id": "247a840a-0fa6-43f6-9623-9635a4a0c005",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "7A4Jh8exly1aGU4e",
+          "name": "Google Sheets account 3"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "RSS Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RSS Read": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Form",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "54508bec-0ad9-4adf-bb81-61d0060c0f3a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "18d3172229378b1c2e9ff6b3fd34866bfee36b2f90ff28675c8a84c40f404735"
+  },
+  "nodeGroups": [],
+  "id": "EUk4zTZkEIBbvs8D",
+  "tags": []
+}
